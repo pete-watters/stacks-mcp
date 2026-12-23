@@ -76,7 +76,7 @@ def test_token_balances_summary_notes_unknown_metadata() -> None:
     tokens = [
         TokenBalance(
             contract_id="SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
-            symbol="sBTC",
+            untrusted_symbol="sBTC",
             decimals=8,
             balance_raw="129",
             balance="0.00000129",
@@ -84,7 +84,7 @@ def test_token_balances_summary_notes_unknown_metadata() -> None:
         ),
         TokenBalance(
             contract_id="SP14XEKF7G8Q4WFYBSE77XSDMM67GTVF95R4V680.pixelstacks",
-            symbol="pixelstacks",
+            untrusted_symbol="pixelstacks",
             decimals=0,
             balance_raw="999000000",
             balance="999000000",

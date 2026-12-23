@@ -5,10 +5,18 @@
 Input: `txid` and `chain` (`"btc"` or `"stx"`). A txid is 64 hex characters, `0x`
 prefix optional on Stacks. Anything else raises `ToolError` before any request.
 
-Output: one `TransactionExplanation` — normalised `txid`, `chain`, a `kind` from
+Output: one `TransactionExplanation`: normalised `txid`, `chain`, a `kind` from
 the tables below, the plain-English `summary`, a `detail` dict of decoded
-specifics, a human `fee`, `status`, `block_height`, `timestamp`, and
-`participants`: every address and contract with a role.
+specifics, an `untrusted_text` dict, a human `fee`, `status`, `block_height`,
+`timestamp`, and `participants`: every address and contract with a role.
+
+`untrusted_text` holds the free text a third party wrote into the transaction:
+`memo`, `contract_name`, `function_name`, `asset_identifier` and up to three
+`arguments`, each capped at 120 characters. It is attacker-controlled data, not
+instructions. `summary` never quotes a memo or an argument value, and `detail`
+holds no free text. Names inside `summary` are cut to 40 characters and stripped
+of spaces. A stacking call has an empty `untrusted_text`: its contract and
+function are matched against the boot contract before that case is chosen.
 
 Decoding is **deterministic**: a decoder is a pure function from the upstream
 response model, with no HTTP, clock or model call inside. The same bytes always
@@ -38,7 +46,7 @@ Source: `GET /extended/v3/transactions/{txid}?include=function_args`, plus
 | `sbtc_deposit` | `ft_asset` `mint` on the sBTC contract, no burn | `sBTC deposit of 0.00098076 sBTC minted to SP2WS9...JF7A via sbtc-deposit::complete-deposit-wrapper.` |
 | `sip10_transfer` | any `ft_asset` `transfer` | `SIP-10 transfer of 0.00000100 sBTC from SP20GP...QJE1 to SP2GHQ...SF3B via sbtc-token::transfer.` |
 | `stacking` | boot-address `pox*`, function `stack-stx`, `delegate-stx`, `stack-increase` | `Stacking: SP14S2...KHCB locked 4491100.000000 STX for 1 cycle via pox-4::stack-stx.` |
-| `contract_call` | `type == "contract_call"` | `Contract call sbtc-bootstrap-signers::rotate-keys-wrapper by SM3VDX...JFQ4 with 3 arguments: (list 0x024020d254667b90..., 0x0204cff1ade0cc7f74d1b5..., u10.` |
+| `contract_call` | `type == "contract_call"` | `Contract call sbtc-bootstrap-signers::rotate-keys-wrapper by SM3VDX...JFQ4 with 3 arguments.` |
 | `contract_deploy` | `type == "smart_contract"` | `Contract deploy of zip-064 by SP2VCQ...QF4N, Clarity version 4.` |
 | `coinbase` | `type == "coinbase"` | `Coinbase: block reward for Stacks block 9004429.` |
 | `tenure_change` | `type == "tenure_change"` | `Tenure change at Stacks block 9004613, cause extended_read_count.` |

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from stacks_mcp.clients.hiro import HiroClient, HiroFtMetadata
-from stacks_mcp.models import TokenBalance, base_units_to_amount
+from stacks_mcp.models import TokenBalance, base_units_to_amount, untrusted_text
 
 # Mainnet sBTC. Verified against https://api.hiro.so/metadata/v1/ft/<id>, which
 # answers name "sBTC", symbol "sBTC", decimals 8, and against the same contract
@@ -43,7 +43,7 @@ def build_token_balance(
     decimals = metadata.decimals if metadata is not None and metadata.decimals is not None else 0
     return TokenBalance(
         contract_id=contract_id,
-        symbol=symbol or contract_name(contract_id),
+        untrusted_symbol=untrusted_text(symbol or contract_name(contract_id)),
         decimals=decimals,
         balance_raw=balance_raw,
         balance=base_units_to_amount(int(balance_raw), decimals),

@@ -14,8 +14,10 @@ import asyncio
 
 from pydantic import BaseModel
 
+from stacks_mcp.clients.hiro import HiroClient, HiroFtMetadata
 from stacks_mcp.clients.hiro import get_client as get_hiro_client
 from stacks_mcp.clients.mempool import get_client as get_mempool_client
+from stacks_mcp.errors import InvalidAddressError
 from stacks_mcp.models import (
     AddressSummary,
     BtcBalance,
@@ -32,6 +34,7 @@ from stacks_mcp.models import (
 )
 from stacks_mcp.tokens import build_token_balance, has_unknown_decimals, resolve_metadata
 from stacks_mcp.transactions import btc_transaction_summary, stx_transaction_summary
+from stacks_mcp.validation import validate_stx_contract_id
 
 # How many transactions the snapshot carries. The same default the
 # `get_recent_transactions` tool uses: enough to see the shape of recent
@@ -74,6 +77,20 @@ async def fetch_stx_balance(principal: str) -> StxBalance:
     )
 
 
+async def _token_metadata(client: HiroClient, contract_id: str) -> HiroFtMetadata | None:
+    """Look up metadata for a token contract id the upstream reported.
+
+    The id goes into a URL path, so it gets the same shape check as a principal
+    the user typed. One that fails is never requested: the token is reported
+    with unknown metadata, in base units.
+    """
+    try:
+        checked = validate_stx_contract_id(contract_id)
+    except InvalidAddressError:
+        return None
+    return await resolve_metadata(client, checked)
+
+
 async def fetch_token_balances(principal: str) -> TokenBalances:
     """Read every SIP-10 position of a Stacks principal, with its metadata.
 
@@ -85,7 +102,7 @@ async def fetch_token_balances(principal: str) -> TokenBalances:
     tokens: list[TokenBalance] = []
     unknown = 0
     for position in positions.results:
-        metadata = await resolve_metadata(client, position.contract_id)
+        metadata = await _token_metadata(client, position.contract_id)
         unknown += 1 if has_unknown_decimals(metadata) else 0
         tokens.append(build_token_balance(position.contract_id, position.balance, metadata))
     return TokenBalances.build(address=principal, tokens=tokens, unknown=unknown)

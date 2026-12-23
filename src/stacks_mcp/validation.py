@@ -64,6 +64,19 @@ def validate_stx_principal(principal: str) -> str:
     )
 
 
+def validate_stx_contract_id(contract_id: str) -> str:
+    """Return a contract principal (``SP....name``) unchanged, or raise.
+
+    Stricter than :func:`validate_stx_principal`: the ``.name`` half is
+    required and nothing is trimmed, because the value comes from an upstream
+    response and goes into a URL path as it is.
+    """
+    address, dot, contract_name = contract_id.partition(".")
+    if dot and _STX_ADDRESS_RE.match(address) and _STX_CONTRACT_NAME_RE.match(contract_name):
+        return contract_id
+    raise InvalidAddressError(f"'{contract_id[:80]}' is not a mainnet Stacks contract id")
+
+
 def validate_stx_sender(principal: str) -> str:
     """Return a standard principal that could sign a transaction, or raise.
 

@@ -25,8 +25,10 @@ from stacks_mcp.models import (
     TransactionExplanation,
     TxStatus,
     base_units_to_amount,
+    chain_label,
     short_address,
     unix_to_iso,
+    untrusted_text,
     ustx_to_stx,
 )
 from stacks_mcp.tokens import SBTC_CONTRACT_ID, contract_name
@@ -56,10 +58,9 @@ POX_SIGNATURES: dict[str, tuple[str, ...]] = {
     "stack-increase": ("increase-by", "signer-sig", "signer-key", "max-amount", "auth-id"),
 }
 
-# Enough arguments to recognise a call, not so many that the sentence stops
-# being a sentence.
+# Enough arguments to recognise a call without handing the reply over to
+# whoever wrote them. Each one is capped again by `untrusted_text`.
 MAX_ARGUMENTS_SHOWN = 3
-MAX_ARGUMENT_LENGTH = 24
 
 
 def clarity_uint(value: str) -> int | None:
@@ -176,15 +177,13 @@ def _plural(count: int, singular: str, plural: str | None = None) -> str:
     return f"{count} {singular}" if count == 1 else f"{count} {plural or singular + 's'}"
 
 
-def _short_argument(value: str) -> str:
-    if len(value) <= MAX_ARGUMENT_LENGTH:
-        return value
-    return f"{value[:MAX_ARGUMENT_LENGTH]}..."
-
-
 def _qualified(call_contract_id: str, function_name: str) -> str:
-    """``contract-name::function-name``, dropping the address that prefixes it."""
-    return f"{contract_name(call_contract_id)}::{function_name}"
+    """``contract-name::function-name``, dropping the address that prefixes it.
+
+    Both halves are chosen by whoever deployed the contract, so each goes
+    through :func:`chain_label` before it joins a sentence.
+    """
+    return f"{chain_label(contract_name(call_contract_id))}::{chain_label(function_name)}"
 
 
 def _confirmation(tx: HiroTransactionDetail) -> str:
@@ -209,7 +208,7 @@ def _token_amount(event: HiroFtAssetEvent) -> str:
     """
     if event.contract_id == SBTC_CONTRACT_ID:
         return f"{_sbtc_amount(event.amount)} sBTC"
-    return f"{int(event.amount):,} base units of {event.asset_name}"
+    return f"{int(event.amount):,} base units of {chain_label(event.asset_name)}"
 
 
 def _stacking_sentence(tx: HiroTransactionDetail, call: HiroContractCall) -> str:
@@ -246,10 +245,51 @@ def _contract_call_sentence(tx: HiroTransactionDetail, call: HiroContractCall) -
     args = call.function_args
     if not args:
         return f"Contract call {where} by {who} with no arguments"
-    shown = ", ".join(_short_argument(arg.repr) for arg in args[:MAX_ARGUMENTS_SHOWN])
-    extra = len(args) - MAX_ARGUMENTS_SHOWN
-    more = f" and {extra} more" if extra > 0 else ""
-    return f"Contract call {where} by {who} with {_plural(len(args), 'argument')}: {shown}{more}"
+    return f"Contract call {where} by {who} with {_plural(len(args), 'argument')}"
+
+
+def _call_names(call: HiroContractCall) -> dict[str, DetailValue]:
+    return {
+        "contract_name": untrusted_text(contract_name(call.contract_id)),
+        "function_name": untrusted_text(call.function_name),
+    }
+
+
+def _untrusted(
+    kind: ExplainKind, tx: HiroTransactionDetail, events: list[HiroTransactionEvent]
+) -> dict[str, DetailValue]:
+    """The free text a third party wrote into this transaction, capped.
+
+    Everything here is attacker-controlled: anyone can send an address a
+    transaction whose memo or string argument reads like an instruction. It is
+    kept out of ``summary`` and ``detail`` and returned under one name that says
+    what it is. A stacking call has none: its contract and function names are
+    matched against the boot contract before that case is chosen.
+    """
+    call = tx.contract_call
+    if kind == "stx_transfer":
+        memo = tx.token_transfer.memo if tx.token_transfer is not None else None
+        text = untrusted_text(memo.repr) if memo is not None else ""
+        return {"memo": text} if text else {}
+    if kind == "contract_deploy" and tx.smart_contract is not None:
+        return {"contract_name": untrusted_text(tx.smart_contract.contract_name)}
+    if call is None or kind not in (
+        "sbtc_withdrawal",
+        "sbtc_deposit",
+        "sip10_transfer",
+        "contract_call",
+    ):
+        return {}
+    text_fields = _call_names(call)
+    if kind == "sip10_transfer":
+        moved = first_ft_transfer(events)
+        if moved is not None:
+            text_fields["asset_identifier"] = untrusted_text(moved.asset_identifier)
+    if kind == "contract_call":
+        text_fields["arguments"] = [
+            untrusted_text(arg.repr) for arg in call.function_args[:MAX_ARGUMENTS_SHOWN]
+        ]
+    return text_fields
 
 
 def _core(
@@ -261,8 +301,8 @@ def _core(
 
     transfer = tx.token_transfer
     if is_stx_transfer(tx) and transfer is not None:
-        memo = transfer.memo.repr.strip() if transfer.memo is not None else ""
-        note = f' with memo "{memo}"' if memo else ""
+        has_memo = transfer.memo is not None and bool(untrusted_text(transfer.memo.repr))
+        note = " with a memo" if has_memo else ""
         sentence = (
             f"STX transfer of {ustx_to_stx(int(transfer.amount))} STX from "
             f"{short_address(sender)} to {short_address(transfer.recipient)}{note}"
@@ -272,7 +312,7 @@ def _core(
             "amount_stx": ustx_to_stx(int(transfer.amount)),
             "sender": sender,
             "recipient": transfer.recipient,
-            "memo": memo or None,
+            "has_memo": has_memo,
         }
         return (
             "stx_transfer",
@@ -302,7 +342,6 @@ def _core(
                     "asset_identifier": burn.asset_identifier,
                     "holder": holder,
                     "contract_id": call.contract_id,
-                    "function_name": call.function_name,
                 },
                 [
                     Participant(address=holder, role="sender"),
@@ -327,7 +366,6 @@ def _core(
                     "asset_identifier": mint.asset_identifier,
                     "recipient": mint.recipient,
                     "contract_id": call.contract_id,
-                    "function_name": call.function_name,
                 },
                 [
                     Participant(address=mint.recipient, role="recipient"),
@@ -349,12 +387,11 @@ def _core(
             sentence,
             {
                 "amount_raw": int(moved.amount),
-                "asset_identifier": moved.asset_identifier,
                 "token_contract_id": moved.contract_id,
                 "is_sbtc": moved.contract_id == SBTC_CONTRACT_ID,
                 "sender": from_address,
                 "recipient": moved.recipient,
-                "function_name": call.function_name,
+                "contract_id": call.contract_id,
             },
             [
                 Participant(address=from_address, role="sender"),
@@ -397,9 +434,7 @@ def _core(
             _contract_call_sentence(tx, call),
             {
                 "contract_id": call.contract_id,
-                "function_name": call.function_name,
                 "argument_count": len(call.function_args),
-                "arguments": [arg.repr for arg in call.function_args[:MAX_ARGUMENTS_SHOWN]],
                 "event_count": tx.event_count,
             },
             [
@@ -417,7 +452,8 @@ def _core(
         )
         return (
             "contract_deploy",
-            f"Contract deploy of {deploy.contract_name} by {short_address(sender)}{version}",
+            f"Contract deploy of {chain_label(deploy.contract_name)} by "
+            f"{short_address(sender)}{version}",
             {"contract_id": deploy.contract_id, "clarity_version": deploy.clarity_version},
             [
                 Participant(address=sender, role="deployer"),
@@ -471,7 +507,8 @@ def decode_stacks_transaction(
     ``Failed: `` prefix, so the summary says what was attempted and ``status``
     says it did not land.
     """
-    kind, sentence, detail, participants = _core(tx, events or [])
+    emitted = events or []
+    kind, sentence, detail, participants = _core(tx, emitted)
     status = tx_status(tx)
     if status == "failed":
         sentence = f"Failed: {sentence}"
@@ -483,6 +520,7 @@ def decode_stacks_transaction(
         kind=kind,
         summary=f"{sentence}.",
         detail=detail,
+        untrusted_text=_untrusted(kind, tx, emitted),
         fee=format_fee(tx),
         status=status,
         block_height=tx.block.height if tx.block is not None else None,
