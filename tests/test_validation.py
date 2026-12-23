@@ -1,7 +1,11 @@
 import pytest
 
 from stacks_mcp.errors import InvalidAddressError
-from stacks_mcp.validation import validate_btc_address, validate_stx_principal
+from stacks_mcp.validation import (
+    validate_btc_address,
+    validate_stx_contract_id,
+    validate_stx_principal,
+)
 
 
 @pytest.mark.parametrize(
@@ -69,3 +73,26 @@ def test_accepts_stacks_principals(principal: str) -> None:
 def test_rejects_bad_stacks_principals(principal: str) -> None:
     with pytest.raises(InvalidAddressError):
         validate_stx_principal(principal)
+
+
+def test_a_contract_id_must_have_both_halves() -> None:
+    contract_id = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token"
+    assert validate_stx_contract_id(contract_id) == contract_id
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4",
+        "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.",
+        "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.a/../../extended/v1/tx",
+        "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.token?x=1",
+        "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.token#frag",
+        " SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+        "../../v2/info",
+        "",
+    ],
+)
+def test_a_malformed_contract_id_is_rejected(bad: str) -> None:
+    with pytest.raises(InvalidAddressError):
+        validate_stx_contract_id(bad)
