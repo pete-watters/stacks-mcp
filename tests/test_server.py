@@ -137,6 +137,40 @@ async def test_get_stx_balance_upstream_5xx_surfaces_as_error(
     assert "503" in result.content[0].text
 
 
+async def test_a_malformed_token_id_never_reaches_a_url_path(
+    mocked_http: respx.MockRouter, ft_metadata_fixtures: dict[str, Any]
+) -> None:
+    """A token id from the upstream is checked before it is put into a path."""
+    hostile = f"{SBTC_DEPLOYER}.x/../../../extended/v1/tx"
+    mocked_http.get(f"{STX_BASE}/balances/ft").respond(
+        200,
+        json={
+            "total": 2,
+            "limit": 200,
+            "results": [
+                {"asset_identifier": f"{hostile}::evil", "balance": "7"},
+                {"asset_identifier": f"{SBTC_DEPLOYER}.sbtc-token::sbtc-token", "balance": "129"},
+            ],
+        },
+    )
+    _mock_token_metadata(mocked_http, ft_metadata_fixtures)
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_token_balances", {"address": SBTC_DEPLOYER})
+    assert not result.is_error
+    data = result.structured_content
+    assert data is not None
+    by_contract = {token["contract_id"]: token for token in data["tokens"]}
+    # The malformed id is reported with unknown metadata and never looked up.
+    assert by_contract[hostile]["decimals"] == 0
+    assert by_contract[hostile]["balance"] == "7"
+    assert by_contract[f"{SBTC_DEPLOYER}.sbtc-token"]["decimals"] == 8
+    requested = [call.request.url.path for call in mocked_http.calls]
+    assert [path for path in requested if "/metadata/" in path] == [
+        f"/metadata/v1/ft/{SBTC_DEPLOYER}.sbtc-token"
+    ]
+    assert "metadata unknown for 1 of them" in data["summary"]
+
+
 async def test_get_token_balances_from_fixture(
     mocked_http: respx.MockRouter,
     ft_balances_fixture: dict[str, Any],
@@ -155,7 +189,7 @@ async def test_get_token_balances_from_fixture(
 
     sbtc = by_contract[f"{SBTC_DEPLOYER}.sbtc-token"]
     assert sbtc["is_sbtc"]
-    assert sbtc["symbol"] == "sBTC"
+    assert sbtc["untrusted_symbol"] == "sBTC"
     assert sbtc["decimals"] == 8
     assert sbtc["balance_raw"] == "129"
     assert sbtc["balance"] == "0.00000129"
@@ -166,13 +200,13 @@ async def test_get_token_balances_from_fixture(
 
     # No metadata at all: falls back to the contract name and base units.
     unknown = by_contract["SP14XEKF7G8Q4WFYBSE77XSDMM67GTVF95R4V680.pixelstacks"]
-    assert unknown["symbol"] == "pixelstacks"
+    assert unknown["untrusted_symbol"] == "pixelstacks"
     assert unknown["decimals"] == 0
     assert unknown["balance"] == "999000000"
 
     # Metadata without decimals: keeps its symbol, still base units.
     ralex = by_contract["SP37WN2BYHKZ90T1ATHTCNG8EFYHS3B49KNGS02ZK.RALEX"]
-    assert ralex["symbol"] == "alexdao.org"
+    assert ralex["untrusted_symbol"] == "alexdao.org"
     assert ralex["balance"] == "154000"
 
     assert "metadata unknown for 2 of them" in data["summary"]
